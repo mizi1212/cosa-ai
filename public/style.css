@@ -408,3 +408,88 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{animation:none!important;transition:none!important}
 }
+/* ═══════════════════════════════════════════════════════════
+   إصلاح شامل للوضع الفاتح (Light Mode Pro Fixes) 
+   ═══════════════════════════════════════════════════════════ */
+
+/* 1. خلفية المحادثة: رمادي فاتح جداً باش تبرز الرسائل */
+[data-theme="light"] .chat-main {
+    background: #f4f6fb !important;
+}
+
+/* 2. الهيدر (الفوق): أبيض نقي */
+[data-theme="light"] .chat-top {
+    background: #ffffff !important;
+    border-bottom: 1px solid rgba(70, 90, 210, 0.1) !important;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.02) !important;
+}
+[data-theme="light"] .ct-name { color: #12143a !important; }
+
+/* 3. فقاعة الذكاء الاصطناعي: أبيض ناصع مع حدود وظل خفيف */
+[data-theme="light"] .message.ai .bubble-wrap {
+    background: #ffffff !important;
+    border: 1px solid rgba(70, 90, 210, 0.15) !important;
+    box-shadow: 0 4px 15px rgba(50, 60, 160, 0.05) !important;
+}
+
+/* 4. فقاعة المستخدم: أزرق فاتح مريح للعين */
+[data-theme="light"] .message.user .bubble-wrap {
+    background: #eef2ff !important;
+    border: 1px solid rgba(70, 90, 210, 0.25) !important;
+    box-shadow: 0 4px 15px rgba(50, 60, 160, 0.05) !important;
+}
+
+/* 5. النص: كحلي غامق جداً (باش يبان مزيان فـ الأبيض) */
+[data-theme="light"] .bubble {
+    color: #1a1a3a !important;
+    font-weight: 500 !important;
+}
+
+/* 6. أكواد البرمجة (Code Blocks) */
+[data-theme="light"] .bubble pre {
+    background: #f8f9fc !important;
+    color: #12143a !important;
+    border: 1px solid rgba(70, 90, 210, 0.15) !important;
+}
+[data-theme="light"] .bubble code {
+    background: rgba(70, 90, 210, 0.08) !important;
+    color: #12143a !important;
+}
+
+/* 7. صندوق الإدخال (اللي تحت) */
+[data-theme="light"] .input-wrap {
+    background: linear-gradient(to top, #ffffff 40%, transparent) !important;
+}
+[data-theme="light"] .input-box {
+    background: #ffffff !important;
+    border: 1px solid rgba(70, 90, 210, 0.2) !important;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.05) !important;
+}
+[data-theme="light"] .input-box textarea {
+    color: #12143a !important;
+}
+
+/* 8. القائمة السفلية (Dock) والأزرار */
+[data-theme="light"] .dock {
+    background: #ffffff !important;
+    border: 1px solid rgba(70, 90, 210, 0.15) !important;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.05) !important;
+}
+[data-theme="light"] .ask-bar {
+    background: #ffffff !important;
+    border: 1px solid rgba(70, 90, 210, 0.15) !important;
+}
+
+/* 9. الكروت (آخر محادثة والأزرار الأربعة) */
+[data-theme="light"] .last-chat,
+[data-theme="light"] .suggestion {
+    background: #ffffff !important;
+    border: 1px solid rgba(70, 90, 210, 0.15) !important;
+    box-shadow: 0 4px 15px rgba(50, 60, 160, 0.05) !important;
+}
+
+/* 10. الجداول (تأكيد إضافي للوضع الفاتح) */
+[data-theme="light"] .bubble table th, 
+[data-theme="light"] .bubble table td {
+    border-color: rgba(70, 90, 210, 0.2) !important;
+}
