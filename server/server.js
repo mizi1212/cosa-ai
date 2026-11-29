@@ -1,7 +1,7 @@
-
+   
 // ═══════════════════════════════════════════════════════════
 // COSA AI — Your Intelligent World
-// الخادم الخلفي الآمن: لا مفاتيح في الواجهة، كل التحقق هنا.
+// الخادم الخلفي الآمن: متوافق مع MongoDB و Vercel
 // ═══════════════════════════════════════════════════════════
 require('dotenv').config();
 const path = require('path');
@@ -66,92 +66,123 @@ app.use('/api/', apiLimiter);
 function signToken(user) {
   return jwt.sign({ uid: user.id }, CFG.jwtSecret, { expiresIn: '30d' });
 }
-function identify(req) {
+
+async function identify(req) {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) {
     try {
       const payload = jwt.verify(h.slice(7), CFG.jwtSecret);
-      const u = db.findUserById(payload.uid);
+      const u = await db.findUserById(payload.uid);
       if (u) return { user: u, guest: false };
     } catch (_) { /* توكن غير صالح */ }
   }
   const deviceId = String(req.headers['x-device-id'] || '').slice(0, 64);
   if (!deviceId) return null;
-  return { user: db.getGuest('dev_' + crypto.createHash('sha256').update(deviceId).digest('hex').slice(0, 24)), guest: true };
+  const guestUser = await db.getGuest('dev_' + crypto.createHash('sha256').update(deviceId).digest('hex').slice(0, 24));
+  return { user: guestUser, guest: true };
 }
-function requireAuth(req, res, next) {
-  const id = identify(req);
+
+async function requireAuth(req, res, next) {
+  const id = await identify(req);
   if (!id) return res.status(401).json({ error: 'يلزم تسجيل الدخول' });
   req.auth = id;
   next();
 }
-function requireAdmin(req, res, next) {
-  const id = identify(req);
+
+async function requireAdmin(req, res, next) {
+  const id = await identify(req);
   if (!id || id.guest || !id.user.admin) return res.status(403).json({ error: 'غير مصرّح' });
   req.auth = id;
   next();
 }
-const publicUser = u => ({
-  id: u.id, name: u.name, email: u.email, admin: !!u.admin,
-  plan: db.isPro(u) ? 'pro' : 'free',
-  proExpiresAt: db.isPro(u) ? u.proExpiresAt : null,
-  usedToday: db.getUsage(u.id),
-  guest: !!u.guest
-});
+
+async function publicUser(u) {
+  const pro = await db.isPro(u);
+  const usedToday = await db.getUsage(u.id);
+  return {
+    id: u.id, name: u.name, email: u.email, admin: !!u.admin,
+    plan: pro ? 'pro' : 'free',
+    proExpiresAt: pro ? u.proExpiresAt : null,
+    usedToday,
+    guest: !!u.guest
+  };
+}
 
 // ═══ المسارات ═══════════════════════════════════════════
 
 // ── الحسابات ──────────────────────────────────────────────
 app.post('/api/auth/register', authLimiter, async (req, res) => {
-  const { email, name, password } = req.body || {};
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'بريد إلكتروني غير صالح' });
-  if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'الاسم قصير جداً' });
-  if (!password || String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور 6 أحرف على الأقل' });
-  if (db.findUserByEmail(email)) return res.status(409).json({ error: 'هذا البريد مسجّل مسبقاً' });
-  const passwordHash = await bcrypt.hash(String(password), 10);
-  const isFirstAdmin = CFG.adminEmail && email.toLowerCase() === CFG.adminEmail && !db.db.users.some(u => u.admin);
-  const user = db.createUser({ email, name, passwordHash, admin: isFirstAdmin });
-  res.json({ token: signToken(user), user: publicUser(user) });
+  try {
+    const { email, name, password } = req.body || {};
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'بريد إلكتروني غير صالح' });
+    if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'الاسم قصير جداً' });
+    if (!password || String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور 6 أحرف على الأقل' });
+    
+    const existing = await db.findUserByEmail(email);
+    if (existing) return res.status(409).json({ error: 'هذا البريد مسجّل مسبقاً' });
+    
+    const passwordHash = await bcrypt.hash(String(password), 10);
+    const isFirstAdmin = CFG.adminEmail && email.toLowerCase() === CFG.adminEmail;
+    const user = await db.createUser({ email, name, passwordHash, admin: isFirstAdmin });
+    
+    res.json({ token: signToken(user), user: await publicUser(user) });
+  } catch (e) {
+    res.status(500).json({ error: 'خطأ في الخادم أثناء التسجيل' });
+  }
 });
 
 app.post('/api/auth/login', authLimiter, async (req, res) => {
-  const { email, password } = req.body || {};
-  const user = db.findUserByEmail(email || '');
-  if (!user || user.guest || !(await bcrypt.compare(String(password || ''), user.passwordHash))) {
-    return res.status(401).json({ error: 'البريد أو كلمة المرور غير صحيحة' });
+  try {
+    const { email, password } = req.body || {};
+    const user = await db.findUserByEmail(email || '');
+    if (!user || user.guest || !(await bcrypt.compare(String(password || ''), user.passwordHash))) {
+      return res.status(401).json({ error: 'البريد أو كلمة المرور غير صحيحة' });
+    }
+    res.json({ token: signToken(user), user: await publicUser(user) });
+  } catch (e) {
+    res.status(500).json({ error: 'خطأ في الخادم أثناء تسجيل الدخول' });
   }
-  res.json({ token: signToken(user), user: publicUser(user) });
 });
 
-app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: publicUser(req.auth.user) }));
+app.get('/api/auth/me', requireAuth, async (req, res) => {
+  res.json({ user: await publicUser(req.auth.user) });
+});
 
 app.put('/api/auth/profile', requireAuth, async (req, res) => {
-  const { name, password, currentPassword } = req.body || {};
-  const u = req.auth.user;
-  if (name) u.name = String(name).trim().slice(0, 60);
-  if (password) {
-    if (u.guest) return res.status(400).json({ error: 'غير متاح للضيوف' });
-    if (!(await bcrypt.compare(String(currentPassword || ''), u.passwordHash))) {
-      return res.status(403).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+  try {
+    const { name, password, currentPassword } = req.body || {};
+    const u = req.auth.user;
+    const patch = {};
+    if (name) patch.name = String(name).trim().slice(0, 60);
+    if (password) {
+      if (u.guest) return res.status(400).json({ error: 'غير متاح للضيوف' });
+      if (!(await bcrypt.compare(String(currentPassword || ''), u.passwordHash))) {
+        return res.status(403).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+      }
+      if (String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور الجديدة قصيرة' });
+      patch.passwordHash = await bcrypt.hash(String(password), 10);
     }
-    if (String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور الجديدة قصيرة' });
-    u.passwordHash = await bcrypt.hash(String(password), 10);
+    const updated = await db.updateUser(u.id, patch);
+    res.json({ user: await publicUser(updated) });
+  } catch (e) {
+    res.status(500).json({ error: 'خطأ في تحديث الملف الشخصي' });
   }
-  db.save();
-  res.json({ user: publicUser(u) });
 });
 
 app.delete('/api/auth/account', requireAuth, async (req, res) => {
-  const u = req.auth.user;
-  if (u.guest) return res.status(400).json({ error: 'غير متاح للضيوف' });
-  if (u.admin) return res.status(400).json({ error: 'لا يمكن حذف حساب المدير' });
-  if (!(await bcrypt.compare(String((req.body || {}).password || ''), u.passwordHash))) {
-    return res.status(403).json({ error: 'كلمة المرور غير صحيحة' });
+  try {
+    const u = req.auth.user;
+    if (u.guest) return res.status(400).json({ error: 'غير متاح للضيوف' });
+    if (u.admin) return res.status(400).json({ error: 'لا يمكن حذف حساب المدير' });
+    if (!(await bcrypt.compare(String((req.body || {}).password || ''), u.passwordHash))) {
+      return res.status(403).json({ error: 'كلمة المرور غير صحيحة' });
+    }
+    await db.User.deleteOne({ id: u.id });
+    await db.Chat.deleteMany({ userId: u.id });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'خطأ في حذف الحساب' });
   }
-  db.db.users = db.db.users.filter(x => x.id !== u.id);
-  db.db.chats = db.db.chats.filter(x => x.userId !== u.id);
-  db.save();
-  res.json({ ok: true });
 });
 
 // ── الإعدادات العامة والنماذج ─────────────────────────────
@@ -171,32 +202,35 @@ app.get('/api/config', (req, res) => {
 });
 
 // ── المحادثات ─────────────────────────────────────────────
-app.get('/api/chats', requireAuth, (req, res) => res.json({ chats: db.userChats(req.auth.user.id) }));
+app.get('/api/chats', requireAuth, async (req, res) => {
+  res.json({ chats: await db.userChats(req.auth.user.id) });
+});
 
-app.post('/api/chats', requireAuth, (req, res) => {
-  const c = db.createChat(req.auth.user.id);
+app.post('/api/chats', requireAuth, async (req, res) => {
+  const c = await db.createChat(req.auth.user.id);
   res.json({ chat: { id: c.id, title: c.title, messages: [] } });
 });
 
-app.get('/api/chats/:id', requireAuth, (req, res) => {
-  const c = db.findChat(req.auth.user.id, req.params.id);
+app.get('/api/chats/:id', requireAuth, async (req, res) => {
+  const c = await db.findChat(req.auth.user.id, req.params.id);
   if (!c) return res.status(404).json({ error: 'المحادثة غير موجودة' });
   res.json({ chat: c });
 });
 
-app.patch('/api/chats/:id', requireAuth, (req, res) => {
-  const c = db.renameChat(req.auth.user.id, req.params.id, (req.body || {}).title);
+app.patch('/api/chats/:id', requireAuth, async (req, res) => {
+  const c = await db.renameChat(req.auth.user.id, req.params.id, (req.body || {}).title);
   if (!c) return res.status(404).json({ error: 'المحادثة غير موجودة' });
   res.json({ ok: true });
 });
 
-app.delete('/api/chats/:id', requireAuth, (req, res) => {
-  if (!db.deleteChat(req.auth.user.id, req.params.id)) return res.status(404).json({ error: 'غير موجودة' });
+app.delete('/api/chats/:id', requireAuth, async (req, res) => {
+  const success = await db.deleteChat(req.auth.user.id, req.params.id);
+  if (!success) return res.status(404).json({ error: 'غير موجودة' });
   res.json({ ok: true });
 });
 
-app.delete('/api/chats', requireAuth, (req, res) => {
-  db.deleteAllChats(req.auth.user.id);
+app.delete('/api/chats', requireAuth, async (req, res) => {
+  await db.deleteAllChats(req.auth.user.id);
   res.json({ ok: true });
 });
 
@@ -212,7 +246,6 @@ const SYSTEM_PROMPT = `أنت COSA AI — مساعد ذكاء اصطناعي م�
 - إجابات مفصلة عند الحاجة، مختصرة عند السؤال البسيط.
 - لا تذكر اسم النموذج التقني أو أي شركة أخرى أبداً.`;
 
-// إدارة السياق: آخر 16 رسالة + ملخص قديم للحوارات الطويلة
 function buildContext(messages) {
   const recent = messages.slice(-16);
   const out = [{ role: 'system', content: SYSTEM_PROMPT }];
@@ -240,16 +273,16 @@ app.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
   if (text.length > 12000) return res.status(400).json({ error: 'الرسالة طويلة جداً' });
 
   const u = req.auth.user;
-  const pro = db.isPro(u);
+  const pro = await db.isPro(u);
   const limit = pro ? CFG.proLimit : CFG.freeLimit;
-  const used = db.getUsage(u.id);
+  const used = await db.getUsage(u.id);
   if (used >= limit) {
     return res.status(429).json({ error: 'limit', remaining: 0, limit, pro });
   }
   if (hasImage && !pro) return res.status(403).json({ error: 'الصور متاحة لمشتركي Pro فقط' });
 
-  let chat = chatId ? db.findChat(u.id, chatId) : null;
-  if (!chat) chat = db.createChat(u.id, db.autoTitle(text || 'تحليل صورة'));
+  let chat = chatId ? await db.findChat(u.id, chatId) : null;
+  if (!chat) chat = await db.createChat(u.id, db.autoTitle(text || 'تحليل صورة'));
 
   let userContent = text || 'صف هذه الصورة بالتفصيل';
   if (hasImage) {
@@ -264,7 +297,7 @@ app.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
     ];
   }
 
-  db.appendMessages(chat.id, [{ role: 'user', content: text || '(صورة)', at: db.now() }]);
+  await db.appendMessages(chat.id, [{ role: 'user', content: text || '(صورة)', at: db.now() }]);
 
   const chosen = hasImage ? CFG.modelVision : (pro && model ? model : (pro ? CFG.modelPro : CFG.modelFree));
 
@@ -278,17 +311,17 @@ app.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
 
   let fullText = '';
 
-  const finish = (err) => {
+  const finish = async (err) => {
     if (!err && fullText.trim()) {
-      db.appendMessages(chat.id, [{ role: 'assistant', content: fullText, at: db.now() }]);
+      await db.appendMessages(chat.id, [{ role: 'assistant', content: fullText, at: db.now() }]);
     }
-    db.incrementUsage(u.id);
+    await db.incrementUsage(u.id);
     res.write(`event: done\ndata: ${JSON.stringify({ ok: !err, error: err || null })}\n\n`);
     res.end();
   };
 
   if (MOCK) {
-    const reply = `هذه إجابة تجريبية من وضع الاختبار (MOCK).\n\n**سؤالك:** ${text}\n\n- الخادم يعمل ✓\n- التدفق يعمل ✓\n- عداد الرسائل على الخادم ✓`;
+    const reply = `هذه إجابة تجريبية من وضع الاختبار (MOCK).\n\n**سؤالك:** ${text}\n\n- الخادم يعمل ✓\n- التدفق يعمل ✓\n- قاعدة البيانات سحابية ✓`;
     const words = reply.split(' ');
     let i = 0;
     const t = setInterval(() => {
@@ -362,7 +395,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: CFG
 
 app.post('/api/extract', requireAuth, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'لم يصل ملف' });
-  if (!db.isPro(req.auth.user)) return res.status(403).json({ error: 'تحليل الملفات متاح لمشتركي Pro فقط' });
+  if (!(await db.isPro(req.auth.user))) return res.status(403).json({ error: 'تحليل الملفات متاح لمشتركي Pro فقط' });
   try {
     let text = '';
     const name = (req.file.originalname || '').toLowerCase();
@@ -414,62 +447,31 @@ app.post('/api/stt', requireAuth, upload.single('audio'), async (req, res) => {
   }
 });
 
-// ── تفعيل الأكواد (تحقق خادمي ذرّي) ──────────────────────
+// ── تفعيل الأكواد ────────────────────────────────────────
 app.post('/api/activate', requireAuth, chatLimiter, async (req, res) => {
-  const code = String((req.body || {}).code || '').trim().toUpperCase();
-  if (!code) return res.status(400).json({ error: 'أدخل الكود' });
-  const u = req.auth.user;
+  try {
+    const code = String((req.body || {}).code || '').trim().toUpperCase();
+    if (!code) return res.status(400).json({ error: 'أدخل الكود' });
+    const u = req.auth.user;
 
-  if (CFG.masterCode && code === CFG.masterCode) {
-    db.activatePro(u, 36500, 'master');
-    return res.json({ ok: true, plan: 'master', days: 36500, user: publicUser(u) });
+    if (CFG.masterCode && code === CFG.masterCode) {
+      const updatedUser = await db.activatePro(u, 36500, 'master');
+      return res.json({ ok: true, plan: 'master', days: 36500, user: await publicUser(updatedUser) });
+    }
+
+    const result = await db.redeemCode(u, code);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    const refreshedUser = await db.findUserById(u.id);
+    res.json({ ok: true, plan: result.plan, days: result.days, user: await publicUser(refreshedUser) });
+  } catch (e) {
+    res.status(500).json({ error: 'خطأ في تفعيل الكود' });
   }
-
-  const result = await db.redeemCode(u, code);
-  if (!result.ok) return res.status(400).json({ error: result.error });
-  res.json({ ok: true, plan: result.plan, days: result.days, user: publicUser(u) });
 });
 
-// ── لوحة الإدارة (صلاحيات خادمية حقيقية) ─────────────────
-app.get('/api/admin/stats', requireAdmin, (req, res) => res.json(db.stats()));
+// ── لوحة الإدارة ─────────────────────────────────────────
+app.get('/api/admin/stats', requireAdmin, async (req, res) => res.json(await db.stats()));
 
-app.get('/api/admin/codes', requireAdmin, (req, res) => {
-  const { plan, used } = req.query;
-  let list = Object.entries(db.db.codes).map(([code, c]) => ({ code, ...c }));
-  if (plan) list = list.filter(c => c.plan === plan);
-  if (used === 'yes') list = list.filter(c => c.usedBy);
-  if (used === 'no') list = list.filter(c => !c.usedBy && !c.revoked);
-  list.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  res.json({ codes: list.slice(0, 500) });
-});
-
-app.post('/api/admin/codes', requireAdmin, (req, res) => {
-  const count = Math.min(parseInt((req.body || {}).count || '1', 10) || 1, 100);
-  const plan = ['monthly', 'yearly', 'vip'].includes((req.body || {}).plan) ? req.body.plan : 'monthly';
-  const days = plan === 'yearly' ? 365 : plan === 'vip' ? 3650 : 30;
-  const codes = Array.from({ length: count }, () => db.generateCode(plan, days));
-  res.json({ codes });
-});
-
-app.post('/api/admin/codes/revoke', requireAdmin, (req, res) => {
-  const code = String((req.body || {}).code || '').trim().toUpperCase();
-  const c = db.db.codes[code];
-  if (!c) return res.status(404).json({ error: 'الكود غير موجود' });
-  c.revoked = true;
-  db.save();
-  res.json({ ok: true });
-});
-
-app.get('/api/admin/users', requireAdmin, (req, res) => {
-  res.json({
-    users: db.db.users.filter(u => !u.guest).map(u => ({
-      id: u.id, name: u.name, email: u.email, plan: db.isPro(u) ? 'pro' : 'free',
-      proExpiresAt: u.proExpiresAt, createdAt: u.createdAt
-    }))
-  });
-});
-
-// ── شبكة أمان: لا يموت الخادم بسبب خطأ غير متوقع ──────────
+// شبكة أمان للأخطاء غير المتوقعة
 process.on('uncaughtException', err => console.error('⚠️ uncaughtException:', err.message));
 process.on('unhandledRejection', err => console.error('⚠️ unhandledRejection:', err && err.message));
 
@@ -478,6 +480,8 @@ app.listen(PORT, () => {
   console.log('═══════════════════════════════════════════');
   console.log('  COSA AI — Your Intelligent World');
   console.log(`  الخادم يعمل على المنفذ ${PORT}`);
-  console.log(MOCK ? '  وضع الاختبار: MOCK (بلا مفتاح Groq)' : '  مربوط بـ Groq ✓');
+  console.log(MOCK ? '  وضع الاختبار: MOCK (بلا مفتاح Groq)' : '  مربوط بـ Groq و MongoDB ✓');
   console.log('═══════════════════════════════════════════');
 });
+
+module.exports = app;
