@@ -1,4 +1,3 @@
-self.addEventListener('install', (e) => {
-  self.skipWaiting();
+self.addEventListener('fetch', (event) => {
+  // هاد السطر ضروري باش المتصفح يقبل التثبيت
 });
-self.addEventListener('fetch', (e) => {});
