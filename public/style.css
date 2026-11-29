@@ -493,3 +493,33 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 [data-theme="light"] .bubble table td {
     border-color: rgba(70, 90, 210, 0.2) !important;
 }
+/* إزالة الإطار والخلفية عن ردود الذكاء الاصطناعي فقط لتبدو مثل Gemini */
+.message.bot .message-content,
+.message.ai .message-content,
+.bot-message .message-content,
+.ai-message,
+.bot-bubble {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 4px 0 !important;
+  max-width: 100% !important;
+  width: 100% !important;
+}
+
+/* تنسيق النص الحر للذكاء الاصطناعي */
+.message.bot,
+.message.ai,
+.bot-message {
+  max-width: 100% !important;
+  align-items: flex-start !important;
+}
+
+/* إخفاء طابع الوقت داخل رد الذكاء الاصطناعي لتقليل طابع الواتساب */
+.message.bot .message-time,
+.message.ai .message-time,
+.bot-message .time,
+.bot-bubble .time {
+  display: none !important;
+}
