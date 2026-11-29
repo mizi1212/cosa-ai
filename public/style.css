@@ -199,7 +199,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
     max-width: 100%;
-    width: max-content !important; /* كيخلي الجدول ياخد العرض اللي محتاجو */
+    width: max-content !important;
 }
 
 .bubble table th, 
@@ -207,7 +207,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     border: 1px solid var(--border);
     padding: 10px 14px;
     text-align: right;
-    white-space: nowrap !important; /* كيمنع النص يتقطع */
+    white-space: nowrap !important;
     word-break: keep-all !important;
 }
 .bubble img{max-width:100%;border-radius:14px;margin-top:6px;display:block}
@@ -365,7 +365,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 /* الصوت */
 .voice-overlay{position:fixed;inset:0;z-index:110;background:radial-gradient(circle at 50% 35%,rgba(90,100,255,.4),transparent 60%),var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
 .voice-overlay.show{display:flex}
-.voice-orb{width:132px;height:132px;border-radius:50%;background:var(--grad);display:grid;place-items:center;font-size:52px;color:#fff;margin-bottom:22px;box-shadow:0 0 60px rgba(90,110,255,.75),inset 0 2px 0 rgba(255,255,255,.3);transition:.3s;position:relative;cursor:pointer}
+.voice-orb{width:132px;height:132px;border-radius:50%;background:var(--grad);display:grid;place-items:center;font-size:52px;color:#fff;margin-bottom:22px;box-shadow:0 0 60px rgba(90,100,255,.75),inset 0 2px 0 rgba(255,255,255,.3);transition:.3s;position:relative;cursor:pointer}
 .voice-orb.listening{animation:orbPulse 1.4s infinite}
 .voice-orb.speaking{animation:orbWave 1s infinite}
 @keyframes orbPulse{0%,100%{box-shadow:0 0 0 0 rgba(110,120,255,.6)}50%{box-shadow:0 0 0 28px rgba(110,120,255,0)}}
@@ -493,33 +493,29 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 [data-theme="light"] .bubble table td {
     border-color: rgba(70, 90, 210, 0.2) !important;
 }
-/* إزالة الإطار والخلفية عن ردود الذكاء الاصطناعي فقط لتبدو مثل Gemini */
-.message.bot .message-content,
-.message.ai .message-content,
-.bot-message .message-content,
-.ai-message,
-.bot-bubble {
+
+/* ═══════════════════════════════════════════════════════════
+   التعديل النهائي: إزالة الإطار والفقاعة عن ردود الذكاء الاصطناعي لتصبح نصاً حراً مثل Gemini
+   ═══════════════════════════════════════════════════════════ */
+.message.ai .bubble-wrap,
+[data-theme="light"] .message.ai .bubble-wrap {
   background: transparent !important;
-  background-color: transparent !important;
   border: none !important;
   box-shadow: none !important;
-  padding: 4px 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 2px 0 !important;
+}
+
+.message.ai {
   max-width: 100% !important;
   width: 100% !important;
 }
 
-/* تنسيق النص الحر للذكاء الاصطناعي */
-.message.bot,
-.message.ai,
-.bot-message {
-  max-width: 100% !important;
-  align-items: flex-start !important;
+.message.ai .msg-col {
+  flex: 1;
 }
 
-/* إخفاء طابع الوقت داخل رد الذكاء الاصطناعي لتقليل طابع الواتساب */
-.message.bot .message-time,
-.message.ai .message-time,
-.bot-message .time,
-.bot-bubble .time {
+.message.ai .msg-time {
   display: none !important;
 }
