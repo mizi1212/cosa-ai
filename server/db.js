@@ -1,249 +1,219 @@
 // ═══════════════════════════════════════════════════════════
-// COSA AI — قاعدة بيانات MongoDB سحابية متوافقة مع Vercel
+// COSA AI — قاعدة بيانات JSON خفيفة مع كتابة ذرّية
 // ═══════════════════════════════════════════════════════════
-const mongoose = require('mongoose');
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb+srv://mizi00480_db_user:n8FC8AhvQSmKmb9R@cluster0.qcx5rfo.mongodb.net/?retryWrites=true&w=majority";
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const DB_FILE = '/tmp/db.json';
 
-mongoose.connect(MONGODB_URI)
-  .then(() => console.log('✅ تم الاتصال بقاعدة بيانات MongoDB بنجاح!'))
-  .catch(err => console.error('❌ خطأ في الاتصال بقاعدة البيانات:', err));
+let db = { users: [], chats: [], codes: {}, usage: {}, transactions: [] };
 
-const userSchema = new mongoose.Schema({
-  id: { type: String, required: true, unique: true },
-  email: { type: String, lowercase: true, trim: true, default: null },
-  name: { type: String, trim: true, default: '' },
-  passwordHash: { type: String, default: null },
-  admin: { type: Boolean, default: false },
-  plan: { type: String, default: 'free' },
-  proExpiresAt: { type: Date, default: null },
-  createdAt: { type: String, default: () => new Date().toISOString() }
-});
+function load() {
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+      db.codes = db.codes || {};
+      db.usage = db.usage || {};
+      db.transactions = db.transactions || [];
+      db.users = db.users || [];
+      db.chats = db.chats || [];
+    }
+  } catch (e) {
+    console.error('⚠️  تعذر قراءة قاعدة البيانات، سيتم البدء بقاعدة فارغة:', e.message);
+  }
+}
 
-const chatSchema = new mongoose.Schema({
-  id: { type: String, required: true, unique: true },
-  userId: { type: String, required: true, index: true },
-  title: { type: String, default: 'محادثة جديدة' },
-  messages: { type: Array, default: [] },
-  createdAt: { type: String, default: () => new Date().toISOString() },
-  updatedAt: { type: String, default: () => new Date().toISOString() }
-});
-
-const codeSchema = new mongoose.Schema({
-  code: { type: String, required: true, unique: true },
-  plan: String,
-  days: Number,
-  createdAt: String,
-  usedBy: { type: String, default: null },
-  usedAt: { type: String, default: null },
-  revoked: { type: Boolean, default: false }
-});
-
-const transactionSchema = new mongoose.Schema({
-  id: String,
-  userId: String,
-  type: String,
-  source: String,
-  code: String,
-  days: Number,
-  at: String
-});
-
-const usageSchema = new mongoose.Schema({
-  key: { type: String, unique: true },
-  count: { type: Number, default: 0 }
-});
-
-const User = mongoose.model('User', userSchema);
-const Chat = mongoose.model('Chat', chatSchema);
-const Code = mongoose.model('Code', codeSchema);
-const Transaction = mongoose.model('Transaction', transactionSchema);
-const Usage = mongoose.model('Usage', usageSchema);
+// كتابة ذرّية عبر طابور (تمنع تلف الملف عند الطلبات المتزامنة)
+let writeQueue = Promise.resolve();
+function save() {
+  writeQueue = writeQueue.then(() => {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = DB_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db));
+    fs.renameSync(tmp, DB_FILE);
+  });
+  return writeQueue;
+}
 
 const uid = () => crypto.randomBytes(12).toString('hex');
 const now = () => new Date().toISOString();
 
-async function findUserByEmail(email) {
+// ── المستخدمون ────────────────────────────────────────────
+function findUserByEmail(email) {
   const target = String(email || '').toLowerCase();
-  if (!target) return null;
-  return await User.findOne({ email: target });
+  if (!target) return undefined;
+  return db.users.find(u => u.email && u.email.toLowerCase() === target);
+}
+function findUserById(id) {
+  return db.users.find(u => u.id === id);
+}
+function createUser({ email, name, passwordHash, admin }) {
+  const user = {
+    id: uid(), email: String(email).toLowerCase().trim(), name: String(name).trim(),
+    passwordHash, admin: !!admin, plan: 'free',
+    proExpiresAt: null, createdAt: now()
+  };
+  db.users.push(user);
+  save();
+  return user;
+}
+function updateUser(id, patch) {
+  const u = findUserById(id);
+  if (u) { Object.assign(u, patch); save(); }
+  return u;
 }
 
-async function findUserById(id) {
-  return await User.findOne({ id });
-}
-
-async function createUser({ email, name, passwordHash, admin }) {
-  const user = new User({
-    id: uid(),
-    email: String(email).toLowerCase().trim(),
-    name: String(name).trim(),
-    passwordHash,
-    admin: !!admin,
-    plan: 'free',
-    proExpiresAt: null,
-    createdAt: now()
-  });
-  await user.save();
-  return user.toObject();
-}
-
-async function updateUser(id, patch) {
-  return await User.findOneAndUpdate({ id }, { $set: patch }, { new: true });
-}
-
-async function getGuest(deviceId) {
-  let g = await User.findOne({ id: 'guest:' + deviceId });
+// ── الضيوف (بدون حساب — بمعرّف جهاز) ─────────────────────
+function getGuest(deviceId) {
+  let g = db.users.find(u => u.id === 'guest:' + deviceId);
   if (!g) {
-    g = new User({
-      id: 'guest:' + deviceId,
-      email: null,
-      name: 'ضيف',
-      guest: true,
-      plan: 'free',
-      proExpiresAt: null,
-      createdAt: now()
-    });
-    await g.save();
+    g = { id: 'guest:' + deviceId, email: null, name: 'ضيف', guest: true, plan: 'free', proExpiresAt: null, createdAt: now() };
+    db.users.push(g);
+    save();
   }
-  return g.toObject();
+  return g;
 }
 
-async function isPro(user) {
+// ── الاشتراك ──────────────────────────────────────────────
+function isPro(user) {
   if (!user || user.plan !== 'pro' || !user.proExpiresAt) return false;
   if (new Date(user.proExpiresAt) < new Date()) {
-    await User.updateOne({ id: user.id }, { plan: 'free' });
+    user.plan = 'free';
+    save();
     return false;
   }
   return true;
 }
-
-async function activatePro(user, days, source, code) {
-  const base = (await isPro(user) ? new Date(user.proExpiresAt) : new Date());
+function activatePro(user, days, source, code) {
+  const base = (isPro(user) ? new Date(user.proExpiresAt) : new Date());
   base.setDate(base.getDate() + days);
-  await User.updateOne({ id: user.id }, { plan: 'pro', proExpiresAt: base });
-  
-  const tx = new Transaction({ id: uid(), userId: user.id, type: 'activation', source, code: code || null, days, at: now() });
-  await tx.save();
-  return await User.findOne({ id: user.id });
+  user.plan = 'pro';
+  user.proExpiresAt = base.toISOString();
+  db.transactions.push({ id: uid(), userId: user.id, type: 'activation', source, code: code || null, days, at: now() });
+  save();
+  return user;
 }
 
+// ── عداد الرسائل اليومي (على الخادم) ─────────────────────
 function todayKey() { return new Date().toISOString().slice(0, 10); }
-
-async function getUsage(userId) {
+function getUsage(userId) {
   const k = todayKey() + ':' + userId;
-  let u = await Usage.findOne({ key: k });
-  return u ? u.count : 0;
+  db.usage[k] = db.usage[k] || 0;
+  return db.usage[k];
 }
-
-async function incrementUsage(userId) {
+function incrementUsage(userId) {
   const k = todayKey() + ':' + userId;
-  let u = await Usage.findOneAndUpdate(
-    { key: k },
-    { $inc: { count: 1 } },
-    { upsert: true, new: true }
-  );
-  return u.count;
+  db.usage[k] = (db.usage[k] || 0) + 1;
+  save();
+  return db.usage[k];
+}
+function pruneUsage() {
+  const cutoff = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+  let changed = false;
+  for (const k of Object.keys(db.usage)) {
+    if (k.slice(0, 10) < cutoff) { delete db.usage[k]; changed = true; }
+  }
+  if (changed) save();
 }
 
-async function userChats(userId) {
-  const chats = await Chat.find({ userId }).sort({ updatedAt: -1 });
-  return chats.map(c => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, messageCount: c.messages.length }));
+// ── المحادثات ─────────────────────────────────────────────
+function userChats(userId) {
+  return db.chats
+    .filter(c => c.userId === userId)
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+    .map(c => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, messageCount: c.messages.length }));
 }
-
-async function findChat(userId, chatId) {
-  return await Chat.findOne({ id: chatId, userId });
+function findChat(userId, chatId) {
+  return db.chats.find(c => c.id === chatId && c.userId === userId);
 }
-
-async function createChat(userId, title) {
-  const chat = new Chat({
-    id: uid(),
-    userId,
-    title: title || 'محادثة جديدة',
-    messages: [],
-    createdAt: now(),
-    updatedAt: now()
-  });
-  await chat.save();
-  return chat.toObject();
+function createChat(userId, title) {
+  const chat = { id: uid(), userId, title: title || 'محادثة جديدة', messages: [], createdAt: now(), updatedAt: now() };
+  db.chats.push(chat);
+  save();
+  return chat;
 }
-
-async function appendMessages(chatId, msgs) {
-  const chat = await Chat.findOne({ id: chatId });
-  if (!chat) return null;
-  chat.messages.push(...msgs);
-  chat.updatedAt = now();
-  await chat.save();
-  return chat.toObject();
+function appendMessages(chatId, msgs) {
+  const c = db.chats.find(x => x.id === chatId);
+  if (!c) return null;
+  c.messages.push(...msgs);
+  c.updatedAt = now();
+  save();
+  return c;
 }
-
-async function renameChat(userId, chatId, title) {
-  const newTitle = String(title).trim().slice(0, 80);
-  return await Chat.findOneAndUpdate({ id: chatId, userId }, { title: newTitle, updatedAt: now() }, { new: true });
+function renameChat(userId, chatId, title) {
+  const c = findChat(userId, chatId);
+  if (!c) return null;
+  c.title = String(title).trim().slice(0, 80) || c.title;
+  save();
+  return c;
 }
-
-async function deleteChat(userId, chatId) {
-  const res = await Chat.deleteOne({ id: chatId, userId });
-  return res.deletedCount > 0;
+function deleteChat(userId, chatId) {
+  const i = db.chats.findIndex(c => c.id === chatId && c.userId === userId);
+  if (i === -1) return false;
+  db.chats.splice(i, 1);
+  save();
+  return true;
 }
-
-async function deleteAllChats(userId) {
-  await Chat.deleteMany({ userId });
+function deleteAllChats(userId) {
+  db.chats = db.chats.filter(c => c.userId !== userId);
+  save();
 }
-
 function autoTitle(firstUserText) {
   const t = String(firstUserText).replace(/\s+/g, ' ').trim();
   return (t.length > 42 ? t.slice(0, 42) + '…' : t) || 'محادثة جديدة';
 }
 
-async function generateCode(plan, days) {
+// ── أكواد التفعيل ─────────────────────────────────────────
+function generateCode(plan, days) {
   const raw = crypto.randomBytes(6).toString('hex').toUpperCase();
   const prefix = plan === 'vip' ? 'VIP' : plan === 'yearly' ? 'Y' : 'M';
-  const codeStr = `COSA-${prefix}-${raw}`;
-  const newCode = new Code({ code: codeStr, plan, days, createdAt: now(), usedBy: null, usedAt: null, revoked: false });
-  await newCode.save();
-  return codeStr;
+  const code = `COSA-${prefix}-${raw}`;
+  db.codes[code] = { plan, days, createdAt: now(), usedBy: null, usedAt: null, revoked: false };
+  save();
+  return code;
+}
+// تفعيل ذرّي: فحص + تعليم في خطوة واحدة
+let codeLock = Promise.resolve();
+function redeemCode(user, code) {
+  const run = codeLock.then(() => {
+    const c = db.codes[code];
+    if (!c) return { ok: false, error: 'الكود غير صحيح' };
+    if (c.revoked) return { ok: false, error: 'هذا الكود ملغى' };
+    if (c.usedBy) return { ok: false, error: 'هذا الكود مستخدم بالفعل' };
+    c.usedBy = user.id;
+    c.usedAt = now();
+    activatePro(user, c.days, 'code', code);
+    return { ok: true, days: c.days, plan: c.plan };
+  });
+  codeLock = run.catch(() => {});
+  return run;
 }
 
-async function redeemCode(user, codeStr) {
-  const c = await Code.findOne({ code: codeStr });
-  if (!c) return { ok: false, error: 'الكود غير صحيح' };
-  if (c.revoked) return { ok: false, error: 'هذا الكود ملغى' };
-  if (c.usedBy) return { ok: false, error: 'هذا الكود مستخدم بالفعل' };
-  
-  c.usedBy = user.id;
-  c.usedAt = now();
-  await c.save();
-  
-  await activatePro(user, c.days, 'code', codeStr);
-  return { ok: true, days: c.days, plan: c.plan };
-}
-
-async function stats() {
-  const realUsersCount = await User.countDocuments({ guest: { $ne: true } });
-  const guestsCount = await User.countDocuments({ guest: true });
-  const msgCountAgg = await Chat.aggregate([{ $project: { count: { $size: "$messages" } } }, { $group: { _id: null, total: { $sum: "$count" } } }]);
-  const msgCount = msgCountAgg[0] ? msgCountAgg[0].total : 0;
-  const chatsCount = await Chat.countDocuments();
-  const totalCodes = await Code.countDocuments();
-  const usedCodes = await Code.countDocuments({ usedBy: { $ne: null } });
-  
+// ── الإحصاءات ─────────────────────────────────────────────
+function stats() {
+  const realUsers = db.users.filter(u => !u.guest);
+  const proUsers = db.users.filter(u => !u.guest && isPro(u));
+  const msgCount = db.chats.reduce((n, c) => n + c.messages.length, 0);
+  const usedCodes = Object.values(db.codes).filter(c => c.usedBy).length;
+  const totalCodes = Object.keys(db.codes).length;
   return {
-    users: realUsersCount,
-    guests: guestsCount,
-    activePro: 0,
+    users: realUsers.length,
+    guests: db.users.length - realUsers.length,
+    activePro: proUsers.length,
     messages: msgCount,
-    chats: chatsCount,
+    chats: db.chats.length,
     codes: { total: totalCodes, used: usedCodes },
-    todayUsage: 0
+    todayUsage: Object.keys(db.usage).filter(k => k.startsWith(todayKey())).reduce((n, k) => n + db.usage[k], 0)
   };
 }
 
-function save() { return Promise.resolve(); }
+load();
+setInterval(pruneUsage, 6 * 3600 * 1000).unref();
 
 module.exports = {
-  save, uid, now,
+  db, save, uid, now,
   findUserByEmail, findUserById, createUser, updateUser, getGuest,
   isPro, activatePro,
   getUsage, incrementUsage,
